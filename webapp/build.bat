@@ -13,9 +13,11 @@ if not exist "%VENV%\Scripts\python.exe" (
   echo [build] creating build venv %VENV%
   python -m venv "%VENV%" || exit /b 1
   "%VENV%\Scripts\python.exe" -m pip install --upgrade pip >nul
-  "%VENV%\Scripts\python.exe" -m pip install pyinstaller pywebview openpyxl || exit /b 1
+  "%VENV%\Scripts\python.exe" -m pip install pyinstaller pywebview openpyxl tzdata || exit /b 1
 )
 "%VENV%\Scripts\python.exe" -c "import openpyxl" 2>nul || "%VENV%\Scripts\python.exe" -m pip install openpyxl
+REM tzdata: Windows has no IANA zone database - without it the exe falls back to fixed UTC-6
+"%VENV%\Scripts\python.exe" -c "import tzdata" 2>nul || "%VENV%\Scripts\python.exe" -m pip install tzdata
 
 tasklist /FI "IMAGENAME eq LarkTunnel.exe" 2>nul | find /I "LarkTunnel.exe" >nul
 if not errorlevel 1 goto :running

@@ -34,6 +34,7 @@ import audit_store
 import audit_view
 import identity_harvest
 import sync_jobs
+import dashboard
 
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB of request body
 
@@ -59,7 +60,7 @@ def _live_options(table_id, field_name):
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 PORT = int(os.environ.get("LARK_PORT", "8787"))
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 # Browser heartbeat (GET /api/ping every ~20 s from app.js). The desktop shell
 # uses it to notice that the last window went away when it cannot observe the
@@ -93,6 +94,7 @@ _FEATURE_OF = {
     "/api/access/create_table": "admin", "/api/access/issue": "admin",
     "/api/access/set_status": "admin", "/api/access/set_role": "admin",
     "/api/access/upgrade": "admin", "/api/access/members": "admin",
+    "/api/dashboard": "dashboard",
 }
 
 
@@ -205,10 +207,16 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/access/status":
                 force = (qs.get("force") or ["0"])[0] == "1"
                 return self._send_json({"ok": True, "access": access_control.status(force=force)})
-            if route in ("/api/access/members", "/api/audit/status", "/api/views"):
+            if route in ("/api/access/members", "/api/audit/status", "/api/views",
+                         "/api/dashboard"):
                 denied = _gate(route)          # role-gated reads
                 if denied:
                     return self._send_json(denied, 200)
+            if route == "/api/dashboard":
+                # cached snapshot (no Feishu I/O); ?refresh=1 rebuilds it now
+                force = (qs.get("refresh") or ["0"])[0] == "1"
+                data = dashboard.refresh(force=True) if force else dashboard.get()
+                return self._send_json({"ok": True, **data})
             if route == "/api/access/members":
                 return self._send_json({"ok": True, "members": access_control.list_members(),
                                         "table": access_control._table(),
@@ -846,6 +854,12 @@ def build_server(port=None):
             audit_view.warm_indexes_async()
         except Exception as e:  # noqa
             print(f"[LarkTunnel] index warm-up not started: {e}")
+    # 🏠 仪表盘: scan the 3.1 view now, then every N minutes (daemon thread;
+    # idles while credentials are missing or this person's 授权 is off)
+    try:
+        dashboard.start_auto_refresh()
+    except Exception as e:  # noqa
+        print(f"[LarkTunnel] dashboard refresher not started: {e}")
     return _Server(("127.0.0.1", port), Handler)
 
 

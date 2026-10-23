@@ -37,8 +37,9 @@
        · ① creates 5.6 · ② wires 3.1/出库计划 (+updates linked 5.6)
        · ③ reads only · 查询/解析 read only. -->
   <nav class="tabs" id="tabs">
+    <button data-tab="dashboard" class="on">🏠 仪表盘</button>
     <button data-tab="import">📦 库存导入</button>
-    <button data-tab="create" class="on">① 新建预约</button>
+    <button data-tab="create">① 新建预约</button>
     <button data-tab="sync">② 计划同步</button>
     <button data-tab="verify">③ 核对</button>
     <button data-tab="audit">🗑️ 删除日志</button>
@@ -75,6 +76,31 @@
       </div>
       <div class="pbar"><div id="progFill" class="pbar-fill"></div></div>
       <div id="progCurrent" class="progcurrent"></div>
+    </section>
+
+    <!-- ═══════════════ 🏠 仪表盘（3.1 在仓提醒，按仓库分栏；默认首页） ═══════════════ -->
+    <section id="tab-dashboard" class="tabpane">
+      <section class="panel controls dashhead">
+        <div class="stephead"><b>🏠 到仓提醒</b>
+          <span class="stepnote" id="dashSource">数据来源：3.1 库存总表 · 视图「加西在仓无备注附件」——
+            启动时读取，之后每小时自动重读；只读，不写入任何表。</span></div>
+        <div class="dashbar">
+          <span id="dashUpdated" class="tip">正在读取…</span>
+          <button id="dashRefreshBtn" class="mini" type="button">立即刷新</button>
+          <div class="seg" id="dashFilter">
+            <button data-f="all" class="on" type="button">全部</button>
+            <button data-f="urgent" type="button">🚨 加急处理</button>
+            <button data-f="plan" type="button">📋 安排计划</button>
+            <button data-f="age" type="button">⏳ 库龄超期</button>
+            <button data-f="pod" type="button">📮 回收POD</button>
+            <button data-f="pallets" type="button">🧮 检查拆空板数</button>
+          </div>
+          <span class="dashlegend" id="dashLegend"></span>
+        </div>
+        <div id="dashSummary" class="dashsummary"></div>
+        <div id="dashError" class="tip badmsg" hidden></div>
+      </section>
+      <div id="dashPanels" class="dashpanels"></div>
     </section>
 
     <!-- ═══════════════ 📦 库存导入（收货派送计划 → 3.1 新建记录） ═══════════════ -->
@@ -168,7 +194,7 @@ CXDU2185835&#9;YEG2&#9;2&#9;135&#9;147204024984&#9;07/27/2026 08:00 MDT"></texta
     </section>
 
     <!-- ═══════════════ ① 新建预约（仅 5.6） ═══════════════ -->
-    <section id="tab-create" class="tabpane">
+    <section id="tab-create" class="tabpane" hidden>
       <section class="panel controls">
         <div class="stephead"><b>1 · 选择仓库供应商</b>
           <span class="stepnote">决定写入 5.6 的预约账号（VAST→元浩 等映射自动处理）</span></div>

@@ -30,7 +30,7 @@ MODES
 
 ROLES (one build for everyone — the table decides what each person sees)
     管理员  every tab + the admin half of ⚙ 设置
-    成员    📦 库存导入 · ① 新建预约 · ② 计划同步 · ③ 核对 (+ own credentials/key)
+    成员    🏠 仪表盘 · 📦 库存导入 · ① 新建预约 · ② 计划同步 · ③ 核对 (+ own key)
     A table WITHOUT a 角色 field (created before 2026-09-21) treats everyone
     as 管理员 until the owner runs upgrade_table() from ⚙; an empty 角色 cell
     on a role-aware table means 成员 (restricted by default).
@@ -68,9 +68,9 @@ _UPGRADE_FIELDS = {
 }
 ACTIVE, INACTIVE = "启用", "停用"
 ADMIN, MEMBER = "管理员", "成员"
-FEATURES = ("import", "create", "sync", "verify", "audit", "query", "parse", "admin")
+FEATURES = ("dashboard", "import", "create", "sync", "verify", "audit", "query", "parse", "admin")
 ROLE_PERMS = {ADMIN: set(FEATURES),
-              MEMBER: {"import", "create", "sync", "verify"}}
+              MEMBER: {"dashboard", "import", "create", "sync", "verify"}}
 
 _state = {"checked": 0.0, "verified_at": 0.0, "ok": None, "name": "",
           "reason": "", "record_id": None, "role": None, "role_field": None}

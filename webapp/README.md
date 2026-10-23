@@ -4,6 +4,7 @@
 
 | 页签 | 干什么 | 写入？ |
 |---|---|---|
+| 🏠 **仪表盘** | 默认首页：按仓库列出 3.1 视图「加西在仓无备注附件」里需要处理的货件（安排计划 / 库龄超期 / 回收POD / 检查拆空板数，等级 1–10），启动时读取、每小时自动重读 | 只读 |
 | 📦 **库存导入** | 上传收货派送计划 Excel → 按目的地路线汇总 → **只新建** 3.1 记录 | 仅在勾选+二次确认后（绝不改已有记录） |
 | ① **新建预约** | 粘贴预约明细 → 创建 5.6 里缺失的 ISA | 仅在勾选+二次确认后 |
 | ② **计划同步** | 粘贴到仓明细 → 逐行核对 3.1 / 5.6 / 出库计划 → **人工勾选后**批量执行 | 仅在点击「执行」并二次确认后 |
@@ -44,6 +45,32 @@ LARK_PORT=9000 python webapp/server.py
 
 ---
 
+## 🏠 仪表盘（到仓提醒，2026-10-23）
+
+`webapp/dashboard.py` 只读扫描 **3.1 库存总表** 的视图 **「加西在仓无备注附件」**（`records/search`
+带 `view_id`，视图自身筛选在服务端生效，500 行/页），按 **仓库供应商** 分栏列出需要处理的货件：
+
+| 提醒 | 触发条件 | 用途 |
+|---|---|---|
+| 📋 **安排计划** | 没有「派送计划」且 到仓（实际到仓时间 → 现在）> 72 h | 提醒协调员安排计划 |
+| ⏳ **库龄超期** | 没有「派送计划」且 表内「库龄」> 48 h（`AGE_ALERT_NEEDS_NO_PLAN=False` 可改为有无计划都提醒） | 拆柜后久未安排 |
+| 📮 **回收POD** | 有「预约时间」且已过去 > 48 h | 回收 POD |
+| 🧮 **检查拆空板数** | 「实际板数」为空且 到仓 > 72 h | 核对拆空板数（`转运中` 等文字算已填） |
+
+* **两个时钟**：到仓时长 = 当前时间 − 「实际到仓时间」；**库龄** = 表内公式，从**拆柜完成（实际板数填入）**起算
+  （2026-10-23 操作者说明；实测两者在 338 行里有 335 行不同）。「实际板数」为空时库龄尚未起算，忽略其数值。
+* **等级 1–10**（10 最急）：有派送计划+预约时间 → 按预约已过小时数走 `WAIT_LADDER_H`（24/48/72/96/120/168/216/264/336 h 逐级，
+  预约在未来 = 1 级）；无派送计划且已拆柜 → 按**库龄**走 `AGE_LADDER_H`（48/72/…/336 h）；无派送计划且未拆柜 → 按到仓时长走
+  `AGE_LADDER_H`；有计划但没预约时间 → 同无计划处理。每行「依据」列用 ◀ 标出等级所依据的时钟。
+* **不显示**「库存异常」含 **扣货拦截 / 扣货拦截-内部 / 客户退货** 的行（扣留或退货，无需处理）；顶部「已隐藏」格显示被排除的数量。名单在 `dashboard.py` 的 `EXCLUDE_ANOMALIES`。
+* 🚨 **加急处理**（第五类提醒）：「库存异常」含 **解除扣货 / 加急出库 / 内循环-内部** 的行**始终显示**并**直接定为 10 级**（`URGENT_ANOMALIES`），不论其他规则是否触发。
+* 每行带 客户批次号 · 柜号/AWB · 目的地路线 · 预计板数 · 箱数 · 库存异常 · 客户自单号 · 内部备注 和触发依据。
+* 刷新：服务启动时扫一次，之后每 `config.js dashboard.refreshMinutes`（默认 60）分钟后台重扫；
+  页面每 5 分钟读一次服务端缓存（无飞书 I/O），「立即刷新」强制重扫（约 5 s）。读取失败时保留上一次快照并提示。
+* 角色：成员与管理员都能看；`GET /api/dashboard[?refresh=1]`。dev 环境的 3.1 副本没有该视图 → 页面给出明确提示。
+
+---
+
 ## 🖥️ 桌面程序 · ⚙ 设置 · 团队授权（2026-09-21 打磨阶段）
 
 ### 桌面程序（LarkTunnel.exe）
@@ -60,6 +87,13 @@ webapp\run-desktop.bat      # 不打包，直接从源码启动桌面壳（pytho
 > （深红→黑渐变底，logo 压成金/米色双色调，金色「隧道」框向中心收缩，方案 B），刻意与另一个
 > 用原 logo 的程序区分；`python webapp\make_icon.py <logo.png> <预览目录> B` 可重新生成
 > （A 反色/海军蓝、C 色相翻转/青色光环 为备选），同一图案的 `larktunnel.png` 作为网页 favicon。
+
+**安装包（2026-10-23）**：`installer\make-installer.bat` 一键发布——跑测试 → 打包 exe（内置凭据）→ Inno Setup 6 生成
+`release\LarkTunnel-Setup-vX.Y.Z.exe`（`--skip-build` 复用已有 dist）。按用户安装、无需管理员权限，装到
+`%LOCALAPPDATA%\Programs\LarkTunnel`，建开始菜单（+可选桌面）快捷方式。AppId 固定 → 新版本安装包直接覆盖升级
+（先关闭正在运行的 LarkTunnel），授权码/设置在 `%APPDATA%\LarkTunnel` 不受影响；卸载走「设置 → 应用」。
+版本号读 `server.py VERSION`。**发给成员的只有这一个 exe。** 打包环境须装 `tzdata`（Windows 没有时区库，
+否则 exe 会退回固定 UTC-6）。
 
 `desktop.py` 是一个很薄的壳：读 `%APPDATA%\LarkTunnel\settings.json`（环境/端口）→
 若该端口已有 LarkTunnel 服务（如 Task Scheduler 的生产服务）就**挂接**，否则在进程内启动
@@ -185,6 +219,8 @@ CXDU2185835   YEG2  2  135  147204024984  07/27/2026 08:00 MDT
 | 字段改名（飞书里改了列名） | `config.js` 对应字段名 + `appointment_sync.py` 的 `F31/F56` | **是** |
 | 输入行格式、解析规则 | `webapp/appointment_*.py` 的 `parse_line`（前端即时校验镜像在 `static/app.js`，两处同步改） | **是** |
 | 复制时间列 **存储格式** | `appointment_sync.py` 的 `store_time()`（现为 `MM/DD/YYYY HH:MM`，2026-08-04 指定；比对用 `norm_time()`，新旧格式都能读） | **是** |
+| 🏠 仪表盘读哪个视图 / 多久刷新 | `config.js` `dashboard.view` / `dashboard.refreshMinutes` | **是** |
+| 🏠 提醒阈值（72 h / 48 h）、等级阶梯、库龄提醒是否要求无计划 | `webapp/dashboard.py` 顶部 `PLAN_AFTER_H / AGE_AFTER_H / AGE_ALERT_NEEDS_NO_PLAN / POD_AFTER_H / PALLETS_AFTER_H / AGE_LADDER_H / WAIT_LADDER_H` | **是** |
 | 界面文案 / 列 / 样式 | `webapp/static/`（app.js / index.html / style.css） | 否（刷新页面） |
 | 配色（浅色/深色） | `style.css` 顶部两个 token 块（`:root` / `:root[data-theme="dark"]`）—— 组件规则一律用 `var(--x)`，不写死颜色 | 否（刷新页面） |
 
@@ -482,6 +518,7 @@ xlsx 读取优先用 `openpyxl`（能正确处理日期单元格），没装则�
 | GET | `/api/access/status?force=1` · `/api/access/members` | 本人授权状态 · 成员列表（管理员）|
 | POST | `/api/access/create_table` · `/issue` · `/set_status` | 新建授权表（需 confirm:true）· 签发授权码 · 启用/停用 |
 | GET | `/api/ops/log?n=50` | 本机执行记录（logs/ops.jsonl）|
+| GET | `/api/dashboard[?refresh=1]` | 🏠 仪表盘快照（服务端缓存；`refresh=1` 立即重扫 3.1 视图）|
 | POST | `/api/sync/commit` | 现在接受 `plan_job_id`（复用预检快照，快速复检；结果含 `recheck:{mode,records,changed}`）|
 | GET | `/api/tables` | config.js 里的表注册表 + 可查询字段 + 时区 |
 | GET | `/api/views?table=<table_id>` | 该表的全部视图 |

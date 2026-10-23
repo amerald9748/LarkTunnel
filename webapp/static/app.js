@@ -104,6 +104,8 @@ async function boot() {
   initTabs();
   initSettings();
   await loadSettings();     // credentials / 授权 state gate everything else
+  initDashboard();
+  loadDashboard(false);     // home page: cached snapshot (server scans at start + hourly)
   bootSync();
   try {
     const r = await fetch("/api/tables").then((x) => x.json());
@@ -2381,8 +2383,8 @@ function applySettings(r) {
 }
 
 // feature -> nav tab. Hidden tabs are courtesy; the server refuses the routes.
-const FEATURE_TAB = { import: "import", create: "create", sync: "sync", verify: "verify",
-  audit: "audit", query: "query", parse: "upload" };
+const FEATURE_TAB = { dashboard: "dashboard", import: "import", create: "create", sync: "sync",
+  verify: "verify", audit: "audit", query: "query", parse: "upload" };
 
 function applyPerms(acc) {
   const perms = (acc && acc.mode === "team" && acc.ok) ? (acc.perms || []) : Object.keys(FEATURE_TAB).concat("admin");
@@ -2601,6 +2603,167 @@ async function loadOps() {
   }
   tbl.append(tb);
   out.append(el("div", { class: "tablewrap" }, tbl));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   🏠 仪表盘 — per-warehouse reminders computed server-side (dashboard.py)
+   from the 3.1 view. The page only renders the cached snapshot; the server
+   rebuilds it at start and every N minutes, "立即刷新" forces a rebuild.
+   ═══════════════════════════════════════════════════════════════════════════ */
+const dash = { data: null, filter: "all", timer: null, pending: false };
+const DASH_POLL_MS = 5 * 60 * 1000;        // re-read the server cache (no Feishu I/O)
+const ALERT_META = {                 // labels come from the server (snapshot.alerts)
+  urgent: { label: "加急处理", icon: "🚨", cls: "a-urgent" },
+  plan: { label: "安排计划", icon: "📋", cls: "a-plan" },
+  age: { label: "库龄超期", icon: "⏳", cls: "a-age" },
+  pod: { label: "回收POD", icon: "📮", cls: "a-pod" },
+  pallets: { label: "检查拆空板数", icon: "🧮", cls: "a-pallets" },
+};
+function alertLabel(k) { return (dash.data && dash.data.snapshot && dash.data.snapshot.alerts[k]) || ALERT_META[k].label; }
+const DASH_COLS = ["客户批次号", "柜号/AWB", "目的地路线", "预计板数", "箱数", "库存异常", "客户自单号", "内部备注"];
+
+function initDashboard() {
+  $("#dashRefreshBtn").addEventListener("click", () => loadDashboard(true));
+  $("#dashFilter").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    dash.filter = b.dataset.f;
+    [...$("#dashFilter").children].forEach((x) => x.classList.toggle("on", x === b));
+    renderDashboard();
+  });
+  if (!dash.timer) dash.timer = setInterval(() => loadDashboard(false), DASH_POLL_MS);
+  // coming back to the tab after a while: pick up a newer server snapshot
+  $("#tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b && b.dataset.tab === "dashboard" && dash.data
+        && Date.now() / 1000 - (dash.data.fetched_at || 0) > 600) loadDashboard(false);
+  });
+}
+
+async function loadDashboard(force) {
+  if (dash.pending) return;
+  dash.pending = true;
+  const btn = $("#dashRefreshBtn");
+  if (force) { btn.disabled = true; btn.textContent = "刷新中…"; }
+  try {
+    const r = await api("/api/dashboard" + (force ? "?refresh=1" : ""));
+    if (!r.ok) {
+      $("#dashUpdated").textContent = (r.locked ? "🔒 " : "⚠ ") + (r.error || "无法读取");
+      return;
+    }
+    dash.data = r;
+    renderDashboard();
+    if (r.refreshing && !r.snapshot) setTimeout(() => loadDashboard(false), 2000);   // startup scan running
+  } catch (e) {
+    $("#dashUpdated").textContent = "⚠ " + e.message;
+  } finally {
+    dash.pending = false;
+    btn.disabled = false; btn.textContent = "立即刷新";
+  }
+}
+
+function fmtClock(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function daysText(h) {
+  if (h == null) return "—";
+  return h >= 48 ? (h / 24).toFixed(1) + " 天" : Math.round(h) + " 小时";
+}
+
+function renderDashboard() {
+  const d = dash.data; if (!d) return;
+  const snap = d.snapshot;
+  const upd = $("#dashUpdated");
+  if (!snap) {
+    upd.textContent = d.refreshing ? "⏳ 正在读取 3.1 视图…" : (d.error ? "⚠ " + d.error : "尚无数据");
+    $("#dashSummary").innerHTML = ""; $("#dashPanels").innerHTML = "";
+    $("#dashError").hidden = true;
+    return;
+  }
+  upd.textContent = `更新于 ${snap.generated_text}（读取 ${snap.meta.fetch_s ?? "?"} s）· 每 ${d.refresh_minutes} 分钟自动刷新 · 下次约 ${d.next_at_text || fmtClock(d.next_at)}`
+    + (d.refreshing ? " · 刷新中…" : "");
+  const err = $("#dashError");
+  err.hidden = !d.error;
+  err.textContent = d.error ? `⚠ 最近一次刷新失败：${d.error} —— 显示的是 ${snap.generated_text} 的数据` : "";
+  const rl = snap.rules;
+  $("#dashLegend").textContent = `规则：安排计划 = 无派送计划且到仓 > ${rl.plan_after_h} h · 库龄超期 = 无派送计划且库龄 > ${rl.age_after_h} h`
+    + ` · 回收POD = 预约已过 > ${rl.pod_after_h} h · 检查拆空板数 = 无实际板数且到仓 > ${rl.pallets_after_h} h。`
+    + `等级 1–10：无派送计划按库龄（拆柜后；未拆柜按到仓时长）≥${rl.age_ladder_h.join("/")} h 逐级，`
+    + `有派送计划按预约已过时长 ≥${rl.wait_ladder_h.join("/")} h 逐级`
+    + (snap.urgent_tags ? `；加急处理 = 库存异常含 ${snap.urgent_tags.join(" / ")}，始终显示且直接 10 级` : "")
+    + (snap.excluded_tags ? `；含 ${snap.excluded_tags.join(" / ")} 的行不显示` : "");
+  for (const b of $("#dashFilter").children)
+    if (b.dataset.f !== "all" && ALERT_META[b.dataset.f]) b.textContent = ALERT_META[b.dataset.f].icon + " " + alertLabel(b.dataset.f);
+
+  // ---- summary tiles ----
+  const s = snap.summary;
+  const sum = $("#dashSummary"); sum.innerHTML = "";
+  const tile = (num, label, cls) => el("div", { class: "tile" + (cls ? " " + cls : "") },
+    el("div", { class: "num" }, String(num)), el("div", { class: "lbl" }, label));
+  sum.append(tile(s.records, "在仓记录"), tile(s.alert_rows, "需处理"));
+  if (s.excluded) sum.append(tile(s.excluded, `已隐藏（${(s.excluded_tags || []).join("/")}）`, "quietnum"));
+  for (const k of Object.keys(ALERT_META)) sum.append(tile(s.counts[k] ?? 0, ALERT_META[k].icon + " " + alertLabel(k)));
+  sum.append(el("div", { class: "tile" }, el("div", { class: "num" },
+    el("span", { class: "sevbadge sev-" + (s.max_severity || 1) }, String(s.max_severity))), el("div", { class: "lbl" }, "最高等级")));
+  if (s.quiet.length) sum.append(el("div", { class: "tile quiet" },
+    el("div", { class: "lbl" }, "无提醒的仓库"), el("div", { class: "qnames" }, s.quiet.join(" · "))));
+
+  // ---- one panel per warehouse ----
+  const mount = $("#dashPanels"); mount.innerHTML = "";
+  let shown = 0;
+  for (const w of snap.warehouses) {
+    const rows = dash.filter === "all" ? w.rows : w.rows.filter((r) => r.alerts.includes(dash.filter));
+    if (!rows.length) continue;
+    shown++;
+    mount.append(renderWarehousePanel(w, rows));
+  }
+  if (!shown) mount.append(el("div", { class: "empty" },
+    dash.filter === "all" ? "🎉 当前没有需要处理的提醒" : "该类型暂无提醒"));
+}
+
+function renderWarehousePanel(w, rows) {
+  const head = el("div", { class: "dashph" },
+    el("b", {}, w.name),
+    el("span", { class: "pill" }, `在仓 ${w.records}`),
+    el("span", { class: "pill" }, `需处理 ${rows.length}`),
+    ...Object.keys(ALERT_META).filter((k) => w.counts[k]).map((k) =>
+      el("span", { class: "achip " + ALERT_META[k].cls }, `${ALERT_META[k].icon} ${alertLabel(k)} ${w.counts[k]}`)),
+    el("span", { class: "sevbadge sev-" + w.max_severity, title: "该仓库最高等级" }, "最高 " + w.max_severity));
+  const tbl = el("table", { class: "dashtable" });
+  tbl.append(el("thead", {}, el("tr", {}, ...["等级", "提醒", "依据", ...DASH_COLS].map((h) => el("th", {}, h)))));
+  const tb = el("tbody");
+  for (const r of rows) {
+    const b = r.basis;
+    const basis = el("div", { class: "basis" });
+    const mark = (from) => (b.severity_from === from ? " ◀ 等级依据" : "");
+    if (b.severity_from === "tag")
+      basis.append(el("div", { class: "key" }, `${b.urgent_tags.join("、")} ◀ 等级依据`));
+    if (b.has_plan && b.appt)
+      basis.append(el("div", { class: b.severity_from === "wait" ? "key" : "" }, `预约 ${b.appt_text} · ` + (b.since_appt_h >= 0
+        ? "已过 " + daysText(b.since_appt_h) : "还有 " + daysText(-b.since_appt_h)) + mark("wait")));
+    if (b.hours != null || b.arrived_text)
+      basis.append(el("div", { class: b.severity_from === "arrival" ? "key" : "" },
+        (b.arrived_text ? `到仓 ${b.arrived_text} · ` : "") + `在仓 ${daysText(b.hours)}` + mark("arrival")));
+    basis.append(el("div", { class: b.severity_from === "age_field" ? "key" : "" },
+      b.unloaded ? (b.age_h != null ? `库龄 ${daysText(b.age_h)}（拆柜后）` + mark("age_field") : "库龄 —")
+                 : "未拆柜（实际板数为空），库龄未起算"));
+    if (b.has_plan) basis.append(el("div", { class: "sub" }, "计划：" + clip(b.plan_text)));
+    tb.append(el("tr", {},
+      el("td", {}, el("span", { class: "sevbadge sev-" + r.severity }, String(r.severity))),
+      el("td", {}, el("div", { class: "achips" }, ...r.alerts.map((k) =>
+        el("span", { class: "achip " + ALERT_META[k].cls }, `${ALERT_META[k].icon} ${ALERT_META[k].label}`)))),
+      el("td", {}, basis),
+      ...DASH_COLS.map((c) => el("td", { class: c === "内部备注" ? "note" : (c === "柜号/AWB" ? "mono" : "") },
+        r.fields[c] || "—"))));
+    // alert chips carry the server label (threshold-aware)
+    for (const chip of tb.lastChild.querySelectorAll(".achip")) {
+      const k = Object.keys(ALERT_META).find((x) => chip.classList.contains(ALERT_META[x].cls));
+      if (k) chip.textContent = `${ALERT_META[k].icon} ${alertLabel(k)}`;
+    }
+  }
+  tbl.append(tb);
+  return el("section", { class: "panel dashpanel" }, head, el("div", { class: "tablewrap flat" }, tbl));
 }
 
 boot();

@@ -140,6 +140,7 @@ def config_values():
         "dev_trip_isa_fields": _flat_block(cfg, "devTripIsaFields"),
         "dev_plan_link_fields_31": _flat_block(cfg, "devPlanLinkFields31"),
         "dev_link_on_56": _flat_block(cfg, "devLinkOn56"),
+        "dashboard": _flat_block(cfg, "dashboard"),      # 🏠 view name + cadence
     })
     return _cfg_cache
 

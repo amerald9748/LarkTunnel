@@ -44,6 +44,16 @@ module.exports = {
   },
 
   // ---------------------------------------------------------------------------
+  // 🏠 仪表盘 (webapp/dashboard.py) — the 3.1 view that feeds the home page and
+  // how often the server re-reads it (minutes). Rule thresholds and the
+  // severity ladders live at the top of dashboard.py.
+  // ---------------------------------------------------------------------------
+  dashboard: {
+    'view': '加西在仓无备注附件',
+    'refreshMinutes': '60',
+  },
+
+  // ---------------------------------------------------------------------------
   // DEV environment (user-created copies for testing).
   // LARK_ENV=dev makes the webapp read/write THESE copies. A warehouse whose
   // plan table has NO devTables entry is trip-DISABLED in dev (pallet checks

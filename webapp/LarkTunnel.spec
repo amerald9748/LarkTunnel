@@ -27,7 +27,8 @@ a = Analysis(
         "server", "appointment_sync", "appointment_create", "inventory_import",
         "verify_assignments", "audit_store", "audit_view", "identity_harvest",
         "file_parse", "sync_jobs", "lark_client", "app_settings",
-        "access_control", "ops_log", "apppaths",
+        "access_control", "ops_log", "apppaths", "dashboard",
+        "tzdata",                      # IANA zones for zoneinfo (America/Edmonton)
     ],
     hookspath=[],
     hooksconfig={},

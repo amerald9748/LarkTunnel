@@ -247,7 +247,7 @@ class TestRoles(Base):
         app_settings.update_settings({"access_key": "LT-mem"})
         st = ac.status()
         self.assertEqual(st["role"], "成员")
-        self.assertEqual(set(st["perms"]), {"import", "create", "sync", "verify"})
+        self.assertEqual(set(st["perms"]), {"dashboard", "import", "create", "sync", "verify"})
         for f in ("audit", "query", "parse", "admin"):
             self.assertNotIn(f, st["perms"])
 
