@@ -92,6 +92,11 @@ EXCLUDE_ANOMALIES = {"扣货拦截", "扣货拦截-内部", "客户退货"}
 # rows carrying any of these 库存异常 tags always appear (alert 加急处理) at
 # severity 10 (operator-specified 2026-10-23)
 URGENT_ANOMALIES = {"解除扣货", "加急出库", "内循环-内部"}
+# ...except that these tags count as SETTLED (no 加急处理 reminder) once the
+# row has a 派送计划 whose 预约时间 is still in the future (operator-specified
+# 2026-11-25; 加急出库 added the same day). Reminder returns once that
+# 预约时间 has passed.
+SETTLED_BY_FUTURE_PLAN = {"解除扣货", "内循环-内部", "加急出库"}
 
 ALERTS = {"urgent": "加急处理", "plan": "安排计划", "age": f"库龄超{AGE_AFTER_H // 24}天",
           "pod": "回收POD", "pallets": "检查拆空板数"}
@@ -194,13 +199,16 @@ def evaluate(record, now_ms):
         alerts.append("pod")
     if not unloaded and hours is not None and hours > PALLETS_AFTER_H:
         alerts.append("pallets")
-    if _tags(f) & URGENT_ANOMALIES:
+    urgent_tags = _tags(f) & URGENT_ANOMALIES
+    if has_plan and appt and appt > now_ms:          # plan in the future
+        urgent_tags -= SETTLED_BY_FUTURE_PLAN
+    if urgent_tags:
         alerts.insert(0, "urgent")
     if not alerts:
         return None
 
     level, basis = severity(hours, has_plan, since_appt, age_h, unloaded)
-    urgent = sorted(_tags(f) & URGENT_ANOMALIES)
+    urgent = sorted(urgent_tags)
     if urgent:
         level, basis = 10, "tag"
     return {

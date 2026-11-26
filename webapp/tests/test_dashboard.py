@@ -238,6 +238,20 @@ class TestSnapshot(unittest.TestCase):
         r = db.evaluate(rec(anomaly=["内循环-内部"]), NOW)       # even with no times at all
         self.assertEqual(r["alerts"], ["urgent"])
 
+    def test_urgent_settled_by_future_plan(self):
+        fut = dict(hours_ago=10, age_h=1, plan="2026/12/01 09:00 ISA:1", appt_hours_ago=-30)
+        for tag in ("解除扣货", "内循环-内部", "加急出库"):
+            self.assertIsNone(db.evaluate(rec(anomaly=[tag], **fut), NOW))
+        self.assertIsNone(db.evaluate(rec(anomaly=["加急出库", "解除扣货"], **fut), NOW))
+        # plan already past, or no plan at all -> still urgent
+        r = db.evaluate(rec(hours_ago=10, age_h=1, plan="x", appt_hours_ago=5, anomaly=["解除扣货"]), NOW)
+        self.assertEqual((r["alerts"], r["severity"]), (["urgent"], 10))
+        r = db.evaluate(rec(hours_ago=10, age_h=1, anomaly=["内循环-内部"]), NOW)
+        self.assertEqual(r["alerts"], ["urgent"])
+        # settled tag does not hide other alerts, and no longer forces level 10
+        r = db.evaluate(rec(hours_ago=100, actual="", plan="x", appt_hours_ago=-30, anomaly=["解除扣货"]), NOW)
+        self.assertEqual((r["alerts"], r["severity"]), (["pallets"], 1))
+
     def test_empty_view(self):
         snap = db.build_snapshot([], NOW)
         self.assertEqual(snap["warehouses"], [])
@@ -286,13 +300,15 @@ class TestFetchAndCache(unittest.TestCase):
         self.assertIn("找不到视图", str(cm.exception))
 
     def test_refresh_caches_and_keeps_last_good_on_error(self):
-        out = db.refresh(force=True)
+        # fixtures are dated relative to NOW; pin the clock so the test does not age
+        with mock.patch.object(db.time, "time", lambda: NOW / 1000):
+            out = db.refresh(force=True)
         self.assertIsNone(out["error"])
         self.assertEqual(out["snapshot"]["summary"]["records"], 2)
         self.assertEqual(out["snapshot"]["summary"]["alert_rows"], 1)
         self.assertEqual(out["snapshot"]["warehouses"][0]["rows"][0]["alerts"], ["plan", "age"])
         self.assertGreater(out["fetched_at"], 0)
-        self.assertGreater(out["next_at"], time.time())
+        self.assertGreater(out["next_at"], NOW / 1000)            # pinned clock
         self.assertIs(db.get()["snapshot"], out["snapshot"])      # no I/O on get()
 
         def boom(*a, **k):

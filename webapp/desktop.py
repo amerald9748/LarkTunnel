@@ -27,6 +27,7 @@ FLAGS / ENV
 """
 import os
 import sys
+import json
 import time
 import socket
 import threading
@@ -55,10 +56,14 @@ def _log_to_file():
 
 
 def _healthy(port, timeout=1.0):
+    """Is a LarkTunnel server answering on this port? Parses the JSON reply.
+    (Before 2.2.1 this compared strings wrongly and was ALWAYS False, so the
+    app never attached to the always-on service: it started a private server
+    on another port, reading an empty audit DB — 🗑️ showed 监听器离线.)"""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=timeout) as r:
-            body = r.read(200).decode("utf-8", "ignore")
-        return '"ok": true' in body.replace(" ", "").lower() or '"ok":true' in body.lower()
+            body = json.loads(r.read(4096).decode("utf-8", "ignore") or "{}")
+        return isinstance(body, dict) and body.get("ok") is True
     except Exception:
         return False
 
